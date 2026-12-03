@@ -661,7 +661,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     for stale in JOBS_DIR.iterdir():          # 进程重启后旧候选文件没人认领
         shutil.rmtree(stale, ignore_errors=True)
     store = JobStore(cfg, Settings(cfg))
-    app = FastAPI(title="帧选 · Frame Pick", version="3.8.0", docs_url="/api/docs")
+    app = FastAPI(title="帧选 · Frame Pick", version="3.8.1", docs_url="/api/docs")
     app.state.store = store                 # 便于自测直接塞假工单，不用真跑一次抽帧
 
     def _guard(path: str) -> Path:
@@ -706,13 +706,24 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             raise HTTPException(404, f"目录不存在: {root}")
         maker = CoverMaker(cfg)
         videos, dirs = maker.list_videos(root)
+        # 哪支挑过几张、最近一单是什么时候：列表上标出来，切目录回来也靠它把记录接回去
+        marked: dict[str, tuple[float, int]] = {}
+        with store.lock:
+            for j in store.jobs.values():
+                if not j.rounds or j.status == "failed":
+                    continue
+                prev = marked.get(j.video)
+                if prev is None or j.created > prev[0]:
+                    marked[j.video] = (j.created, len(j.picks))
         items = []
         for v in videos:
             try:
                 size = v.stat().st_size
             except OSError:
                 size = 0
-            items.append({"name": v.name, "path": str(v), "size": size})
+            at, npick = marked.get(str(v), (0.0, 0))
+            items.append({"name": v.name, "path": str(v), "size": size,
+                          "picks": npick, "job_at": at})
         roots = [Path(r).resolve() for r in cfg.app.allow_roots]
         crumbs, cur = [], root.resolve()
         for _ in range(32):
@@ -1124,6 +1135,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
          font-size:12px;color:#3c4250}
 .row .sz{font:10px/1 var(--num);color:var(--fg-3);flex:none}
+.row .pk{font:9px/1 var(--num);color:var(--rose-d);background:var(--wash);padding:3px 5px;
+         border-radius:2px;flex:none;letter-spacing:.02em}
 .row.dir .nm{color:var(--fg-2)}
 .row.dir::before{content:"";width:5px;height:5px;flex:none;border:1px solid var(--fg-3)}
 .row.vid::before{content:"";width:5px;height:5px;flex:none;background:#bcc1d0}
@@ -1448,14 +1461,14 @@ async function restoreFromUrl(){
   const sp = new URLSearchParams(location.search);
   const dir = sp.get('dir'), video = sp.get('video');
   if (!video) return;
-  if (dir && dir !== curDir) await load(dir);
+  if (dir && dir !== curDir) await load(dir, {auto: false});
   const el = [...document.querySelectorAll('.row.vid')].find(e => e.dataset.path === video);
   if (!el) return;
   el.scrollIntoView({block: 'center'});
   pickVideo(el);
 }
 
-async function load(dir){
+async function load(dir, opts){
   clearInterval(pollTimer); pollTimer = null;
   list.innerHTML = '<div class="rempty">读取中…</div>';
   let r;
@@ -1464,6 +1477,41 @@ async function load(dir){
   if (r.detail){ list.innerHTML = '<div class="rempty">' + esc(r.detail) + '</div>'; return; }
   curDir = r.dir; allVideos = r.videos || []; allDirs = r.dirs || [];
   renderCrumb(r); renderList();
+  if (!opts || opts.auto !== false) autoPickInDir();
+}
+
+/** 切目录之后：本目录还留着刚才那支就继续；否则接回本目录最近挑过的一支；都没有就清空右栏。
+ *  以前切走再切回来，右侧还挂着别的目录的视频，看起来就像"记录丢了"。 */
+function autoPickInDir(){
+  if (curVideo && allVideos.some(v => v.path === curVideo)) return;
+  const hit = allVideos.filter(v => (v.picks || 0) > 0)
+                       .sort((a, b) => (b.job_at || 0) - (a.job_at || 0))[0];
+  if (!hit) { clearWork(); return; }
+  let el = [...document.querySelectorAll('.row.vid')].find(e => e.dataset.path === hit.path);
+  if (!el){                       // 被搜索词筛掉了：清掉筛选再来一次
+    q.value = ''; renderList();
+    el = [...document.querySelectorAll('.row.vid')].find(e => e.dataset.path === hit.path);
+  }
+  if (!el) return;
+  el.scrollIntoView({block: 'center'});
+  pickVideo(el);
+}
+
+/** 右栏回到"还没选视频"的样子（切到没有任何记录的目录时用） */
+function clearWork(){
+  job = null; covers = []; shownTs = []; picks = []; curRound = 0; lastInfo = null;
+  curVideo = null; curName = '';
+  $('title').textContent = '尚未选择视频';
+  $('now').textContent = '';
+  $('facts').innerHTML = '<span>从左侧目录挑一支</span>';
+  $('pickbar').hidden = true;
+  $('thumbs').innerHTML = ''; $('pcount').textContent = '0'; thumbPool.clear();
+  $('rounds').hidden = true; $('rounds').innerHTML = '';
+  $('lb').hidden = true;
+  setStatus('');
+  idlePrompt('no-video');
+  $('go').innerHTML = '生成 ' + CFG.candidates + ' 张 <kbd>R</kbd>';
+  setBusy(false);
 }
 
 function renderCrumb(r){
@@ -1489,7 +1537,7 @@ function renderList(){
   }
   html += '<div class="sect">视频 ' + allVideos.length + '</div>';
   html += vids.length
-    ? vids.map(v => `<div class="row vid${v.path === curVideo ? ' on' : ''}" data-path="${esc(v.path)}" data-name="${esc(v.name)}"><span class="nm">${esc(v.name)}</span><span class="sz">${fmtSize(v.size)}</span></div>`).join('')
+    ? vids.map(v => `<div class="row vid${v.path === curVideo ? ' on' : ''}" data-path="${esc(v.path)}" data-name="${esc(v.name)}"><span class="nm">${esc(v.name)}</span>${v.picks ? `<span class="pk" title="已挑 ${v.picks} 张封面">挑 ${v.picks}</span>` : ''}<span class="sz">${fmtSize(v.size)}</span></div>`).join('')
     : '<div class="rempty">没有匹配的视频</div>';
   list.innerHTML = html;
   list.querySelectorAll('.row.dir').forEach(el => el.onclick = () => load(el.dataset.dir));

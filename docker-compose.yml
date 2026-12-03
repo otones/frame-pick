@@ -2,7 +2,7 @@ services:
   frame-pick:
     build:
       context: .
-    image: frame-pick:3.8.0
+    image: frame-pick:3.8.1
     container_name: frame-pick
     restart: unless-stopped
     ports:
