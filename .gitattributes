@@ -1,0 +1,13 @@
+# 仓库统一 LF：Windows 客户端检出 CRLF 会让 scripts/entrypoint.sh 的 shebang 变成
+# "#!/bin/sh\r"，容器直接 exec 失败（Restarting 255）。这里锁死 LF。
+* text=auto eol=lf
+
+*.sh    text eol=lf
+Dockerfile text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+
+*.onnx  binary
+*.task  binary
+*.jpg   binary
+*.png   binary

@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+qc-test/
+output/
+.work/
+.git/
+.gitignore
+*.log
+# 历史权重不进镜像（只留 occlusion_cls.onnx 兜底 + v16 在用的）
+models/occlusion_cls_v1.onnx
+models/occlusion_cls_v1.onnx.data
+models/occlusion_cls_v2.onnx
+models/occlusion_cls_v3.onnx

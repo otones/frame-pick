@@ -1,0 +1,103 @@
+# 舞台封面生成器 默认配置（一个视频 → 一张封面）
+# 覆盖方式：编辑本文件 / 挂载 /config/config.yaml / 环境变量 SC__SECTION__KEY
+app:
+  host: 0.0.0.0
+  port: 8080
+  allow_roots: ["/data"]          # Web UI 只允许读写这些目录下的路径
+  auth_token: ""                  # 预留项：当前版本未校验；对外暴露请用反向代理加认证
+  media_root: /data/in            # 视频浏览起点
+  default_output: /data/out       # 封面输出目录
+
+scan:
+  extensions: [".mp4", ".mov", ".mkv", ".m4v", ".avi", ".ts", ".flv"]
+  skip_suffixes: ["~part", ".part", ".tmp", ".crdownload"]
+  skip_stems: ["thumbs", "desktop"]
+  min_size_mb: 1
+  min_duration: 3.0
+  max_duration: 0                  # 0 = 不限制
+  probe_timeout: 30
+
+sample:
+  coarse_width: 800                # 粗采样宽度；同时是人脸检测的分辨率下限
+  interval: 0.25                   # 粗采样间隔（秒）：短素材抽 ~100 个时间点，
+                                   # 目的是"每一秒里挑最好的那一瞬"；输出仍按
+                                   # dedup.min_gap 保证 1 秒一张
+  max_samples: 160                 # 每个视频粗采样上限
+  min_samples: 60
+  head_trim: 2.0                   # 跳过片头/片尾
+  tail_trim: 2.0
+  seed_top: 15                     # 每批随机抽多少颗种子（15 × 3 帧 = 45 帧候选池）
+  refine_per_pick: 3               # 3 = 前 0.6s / 种子 / 后 0.6s
+  refine_window: 0.6               # 种子前后各取 1 帧的范围
+  refine_width: 1600               # 精修/输出取帧宽度
+  time_budget: 120                 # 抽帧解码预算（秒），按实测单帧耗时自适应裁剪采样数
+  lut: ""                          # 可选 .cube LUT（如 D-Log M -> Rec.709），对 log 素材上色
+  # ---- 采样点数自适应（设置页「设置」可关）----
+  adaptive: true                   # 按实测单帧耗时倒推点数，把粗采样压在 adaptive_budget 秒内
+  adaptive_budget: 45              # 粗采样解码预算（秒）；1080p 成片根本不会触发
+  adaptive_max: 96                 # 触发抽稀时的点数上限：4K 原片 161 → 96
+  # ---- 解码引擎（设置页可切：自动 / 分段顺序解码 / 逐点 seek）----
+  engine: auto                     # auto | segment | seek
+  segment_max_mbps: 80             # auto 判据：码率 ≥ 80Mbps（4K 原片）走 seek，
+                                   # 因为顺序解要读完整个文件，1GbE 下 5GB 就要 46s
+  segment_points: 40               # 每个 ffmpeg 段覆盖多少个采样点
+  segment_threads: 2               # 段内解码线程（逐点 seek 固定 1 线程）
+  # ---- 粗采样缓存（重新生成直接复用）----
+  cache: true
+  cache_dir: ""                    # 空 = {output.default_output}/.sc-cache
+  cache_entries: 20
+  cache_mb: 512
+
+output:
+  width: 1920                      # 封面长边基准（与 height 取较大者）
+  height: 1080
+  fit: cover                       # cover | contain
+  focus: face
+  match_source: true               # 按原片比例出图：横屏出横版、竖屏出竖版、4:3 出 4:3；
+                                   # 原片长边小于基准时保持原始像素，不放大
+  zoom: 1.0                        # >1 时围绕人脸收紧裁切（1.2 = 更近的封面构图）
+  jpeg_quality: 92
+  sharpen: true
+  candidates: 9                    # 一次生成的候选张数（UI 会全部列出，点选一张落盘）
+  naming: "{clip}.jpg"             # {clip} {event} {date} {score} {width} {height} {ext}
+  subdir: ""                       # "" 平铺；"{date}" 按日期分组
+  on_conflict: overwrite           # overwrite | suffix
+
+scoring:
+  blur_reject: 14                  # 整帧 640px 归一化 Laplacian 方差下限
+  dark_reject: 18
+  bright_reject: 246
+  # 人脸级硬阈值：按"封面可用"五条标准（模糊/遮挡/正对/睁眼/笑容）
+  face_blur_reject: 120            # 人脸框内(128px) lapvar 下限，低于即 0 分
+  occlusion_model: models/occlusion_cls_v16.onnx
+  occlusion_reject: 0.85           # 遮挡概率 >= 该值直接 0 分
+  attrs_model: models/face_landmarker.task
+  eyes_closed_reject: 0.45         # eyeBlink blendshape >= 视为闭眼，0 分
+  smile_full: 0.55                 # mouthSmile 到多少算满分笑容
+  continuous_frontal: true         # 正对程度连续打分（false = 旧的二值 frontal）
+  min_face_ratio: 0.004
+  max_face_ratio: 0.55
+  prefer_single_face: true
+  face_conf: 0.6
+  # 权重和会被自动归一化；人脸项占 0.92，帧级指标只做同分排序
+  weights:
+    occlusion: 0.24
+    eyes: 0.18
+    face_frontal: 0.15
+    face_sharpness: 0.14
+    smile: 0.13
+    face_size: 0.10
+    composition: 0.04
+    exposure: 0.02
+
+dedup:
+  phash_distance: 8                # dHash 汉明距离，越小越严格
+  min_gap: 1.0                     # 换一张时与已用帧的最短间隔（秒）
+  relax_distance: 4
+
+runtime:
+  inner: 6                         # 单视频内部并发抽帧数（实测 6 是拐点，9 没收益）
+  frame_timeout: 40
+  video_timeout: 900
+  keep_temp: false
+  ffmpeg_threads: 1                # 单帧解码用 1 线程即可，并发靠 inner

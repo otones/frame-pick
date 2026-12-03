@@ -1,0 +1,11 @@
+numpy>=1.26,<3
+opencv-python-headless>=4.9,<6
+# 遮挡二分类（models/occlusion_cls_v16.onnx）
+onnxruntime>=1.18
+# 睁眼 / 笑容（models/face_landmarker.task，478 点 + blendshape）
+mediapipe>=1.0
+pillow>=10.2
+PyYAML>=6.0
+fastapi>=0.110
+uvicorn[standard]>=0.27
+python-multipart>=0.0.9

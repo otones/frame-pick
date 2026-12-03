@@ -1,0 +1,34 @@
+services:
+  frame-pick:
+    build:
+      context: .
+    image: frame-pick:3.8.0
+    container_name: frame-pick
+    restart: unless-stopped
+    ports:
+      # 宿主机端口，默认 61192；换端口在 .env 里写 PORT=8080
+      - "${PORT:-61192}:8080"
+    environment:
+      TZ: Asia/Shanghai
+      SC_CONFIG: /config/config.yaml
+      # 单视频内部并发抽帧数；实测 6 是拐点（3→6 约 -10%，9 无额外收益）
+      SC__RUNTIME__INNER: "6"
+    volumes:
+      - ./config:/config:ro
+      - ${OUTPUT_DIR:-/vol1/1000/docker/frame-pick/output}:/data/out
+      # 素材目录：勾选的封面要写回视频旁边（视频名-1.jpg），所以不能再只读。
+      # 代码只新增封面文件，从不改/删源视频。
+      - ${MEDIA_ROOT:-/mnt/media}:/data/in
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys;sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz',timeout=3).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
