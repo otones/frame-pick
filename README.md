@@ -68,7 +68,7 @@ docker compose logs -f frame-pick     # 首次构建要装 ffmpeg 与依赖，�
 | `./config` | 仓库的 `config/` | `/config` | 可选覆盖配置，读 `/config/config.yaml` | 只读 |
 | `${PORT:-61192}` | 宿主机端口 | `8080` | Web UI 与 API | — |
 
-`/data/in` 必须可写：3.5.0 起「保存到视频目录」会把勾选的封面写成 `视频名-1.jpg` 放到视频旁边
+`/data/in` 必须可写：「保存到视频目录」会把勾选的封面写成 `视频名-1.jpg` 放到视频旁边
 （代码只新增 jpg，从不改、不删源视频）。素材只能只读时就没法保存封面——这是本工具唯一的落盘方式。
 
 容器以 **uid 1000** 运行（镜像里 `useradd -u 1000`），宿主目录要让它可写：
@@ -198,7 +198,7 @@ python -m app.cli serve --port 8080
 | `sample.prefetch` | `true` | 后台预跑下一批（设置页可关） |
 | `sample.cache` | `true` | 按「时刻 → 簇冠军」缓存，同一时刻第二次看零解码 |
 | `runtime.inner` | 6 | 单视频内部并发解码数；6 是实测拐点（3→6 约 −10%，9 无收益） |
-| `scoring.occlusion_reject` | 0.85 | 遮挡概率 ≥ 此值直接 0 分；想放宽笔握麦素材可调到 0.95 |
+| `scoring.occlusion_reject` | 0.85 | 遮挡概率 ≥ 此值直接 0 分；整场握麦、话筒贴嘴的素材可放宽到 0.95 |
 | `scoring.eyes_closed_reject` | 0.45 | `eyeBlink` blendshape ≥ 此值视为闭眼 |
 
 ## 使用
